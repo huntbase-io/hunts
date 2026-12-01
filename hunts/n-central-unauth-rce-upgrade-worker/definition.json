@@ -1,0 +1,597 @@
+{
+  "hunt": {
+    "meta": {
+      "tlp": "clear",
+      "hunt": {
+        "handoff": "promote-to-detection",
+        "trigger": "intel-report",
+        "methodology": "model-assisted",
+        "applicability": "campaign-specific",
+        "justification": "N-able N-central is an RMM tool with extensive access to a client's environment; a compromise of the appliance itself allows for automated, root-level lateral movement across the entire managed estate. A negative result confirms no such unauthenticated RCE chain was successfully completed."
+      },
+      "name": "N-able N-central Unauthenticated RCE via Upgrade Worker",
+      "type": "investigation",
+      "labels": [
+        "hunt",
+        "attack.t1190",
+        "attack.t1204.002",
+        "attack.t1059.004",
+        "attack.t1548",
+        "execution",
+        "initial access",
+        "privilege escalation"
+      ],
+      "related": [
+        {
+          "hunt": "n-central-internal-api-abuse",
+          "reason": "This hunt focuses on the RCE chain; other abuses of the internal API that do not involve upgrade packages are covered by a separate hypothesis.",
+          "relation": "out-of-scope-alternative"
+        }
+      ],
+      "targets": {
+        "web": {
+          "name": "Web server / proxy logs",
+          "category": "siem",
+          "telemetry": [
+            "network"
+          ]
+        },
+        "hunter": {
+          "name": "Hunt agent",
+          "agent": true
+        },
+        "analyst": {
+          "name": "Tier-2 analyst",
+          "role": "analyst"
+        },
+        "endpoint": {
+          "name": "Endpoint telemetry (hb_ surfaces)",
+          "category": "endpoint",
+          "telemetry": [
+            "endpoint"
+          ]
+        }
+      },
+      "analysis": "A single rule might alert on systemd-run, but it would create excessive noise during legitimate maintenance. This hunt correlates the precursor web activity with the execution and uses a prevalence baseline to distinguish one-off malicious injections from vendor-wide software updates.",
+      "coverage": [
+        {
+          "stage": "api-access-control-bypass",
+          "steps": [
+            "http-upload-lead"
+          ],
+          "status": "covered"
+        },
+        {
+          "stage": "malicious-upgrade-package-extraction",
+          "steps": [
+            "upgrade-script-prevalence"
+          ],
+          "status": "covered"
+        },
+        {
+          "stage": "root-privilege-escalation",
+          "steps": [
+            "root-execution-patterns"
+          ],
+          "status": "covered"
+        }
+      ],
+      "scenario": {
+        "stages": [
+          {
+            "name": "Internal API Authentication Bypass",
+            "slug": "api-access-control-bypass",
+            "tactic": "initial-access",
+            "techniques": [
+              "T1190"
+            ],
+            "observables": [
+              "/dms/rest/nac/version-management/uploadNsp",
+              "/dms/rest/nac/version-management/upgrade",
+              "CVE-2026-86206",
+              "CVE-2026-86207"
+            ]
+          },
+          {
+            "name": "Malicious NSP Package Extraction",
+            "slug": "malicious-upgrade-package-extraction",
+            "tactic": "execution",
+            "techniques": [
+              "T1204.002",
+              "T1059.004"
+            ],
+            "observables": [
+              "/opt/nable/var/ncsai/scripts/ManageVersionChild.sh",
+              "n-central-upgrade/upgrade.sh",
+              "zstd --decompress --stdout --force",
+              "tar --extract --warning=no-timestamp",
+              ".nsp",
+              ".sha2",
+              ".zstd"
+            ]
+          },
+          {
+            "name": "Root Code Execution via systemd-run",
+            "slug": "root-privilege-escalation",
+            "tactic": "privilege-escalation",
+            "techniques": [
+              "T1548"
+            ],
+            "observables": [
+              "systemd-run --unit=nos-upgrade",
+              "nos-upgrade",
+              "upgrade.sh",
+              "network-online.target",
+              "CVE-2026-125958"
+            ]
+          }
+        ],
+        "summary": "An unauthenticated attacker chains authentication bypass vulnerabilities in N-able N-central internal APIs to gain administrative access, then uploads a malicious, unsigned NSP upgrade package. The appliance's upgrade worker extracts this package and executes an attacker-provided shell script as the root user via systemd-run, resulting in full remote code execution."
+      },
+      "severity": "high",
+      "rationale": "The hunt first scopes to any device running N-able N-central software. The lead query focuses on internal management endpoints that should only receive traffic from authorized administrators or vendor update servers.",
+      "guardrails": {
+        "claims": "no_unsupported",
+        "evidence": "citation_required",
+        "telemetry": "untrusted",
+        "missing_data": "not_benign"
+      },
+      "hypothesis": "An attacker is exploiting unauthenticated API access to upload and execute unsigned upgrade packages, resulting in root code execution through systemd-run on N-central appliances.",
+      "parameters": {
+        "scope_hosts": {
+          "from": {
+            "ref": "inventory-list",
+            "kind": "manual",
+            "observed": "2026-11-30"
+          },
+          "type": "list[host]",
+          "default": [],
+          "description": "Optional list of N-central appliance hostnames to narrow the search."
+        },
+        "lookback_days": {
+          "from": {
+            "ref": "standard-hunt-period",
+            "kind": "manual",
+            "observed": "2026-11-30"
+          },
+          "type": "number",
+          "default": "14",
+          "description": "Days of history to examine for exploit attempts."
+        },
+        "nsp_endpoints": {
+          "from": {
+            "ref": "rapid7-n-central-disclosure",
+            "kind": "article",
+            "observed": "2026-11-30"
+          },
+          "type": "list[string]",
+          "default": [
+            "/dms/rest/nac/version-management/uploadNsp",
+            "/dms/rest/nac/version-management/upgrade"
+          ],
+          "description": "N-central endpoints used for uploading and processing NSP upgrade packages."
+        }
+      },
+      "provenance": {
+        "authors": [
+          {
+            "org": "huntbase.io",
+            "name": "Huntbase hunt generation"
+          }
+        ],
+        "generated": {
+          "by": "huntbase-hunt-generation",
+          "from": "https://www.rapid7.com/blog/post/ve-cve-2026-125958-n-able-n-central-privilege-escalation-via-unsigned-upgrade-packages",
+          "gates": [
+            "dry-run",
+            "lint"
+          ],
+          "model": "hb_google/gemini-3-flash-preview"
+        }
+      },
+      "references": [
+        {
+          "url": "https://www.rapid7.com/blog/post/ve-cve-2026-125958-n-able-n-central-privilege-escalation-via-unsigned-upgrade-packages",
+          "name": "Rapid7 — CVE-2026-125958: N-able N-central Privilege Escalation via Unsigned Upgrade Packages"
+        }
+      ],
+      "blind_spots": [
+        {
+          "id": "http-logging-gap",
+          "risk": "If the appliance uses HTTPS and traffic is not decrypted for inspection, url_path will be unavailable, and the lead query will return zero rows even if exploitation occurred.",
+          "stage": "api-access-control-bypass",
+          "question": "whether the url_path was visible for encrypted management traffic",
+          "requires": "TLS decryption on the appliance or edge proxy"
+        },
+        {
+          "id": "endpoint-visibility-loss",
+          "risk": "If the endpoint sensor truncates long command lines, the upgrade.sh argument may be missing, leading to a false negative in the execution query.",
+          "stage": "root-privilege-escalation",
+          "question": "whether the full systemd-run command was captured",
+          "requires": "long command-line capture"
+        }
+      ]
+    },
+    "name": "N-able N-central Unauthenticated RCE via Upgrade Worker",
+    "description": "This hunt identifies exploitation of a vulnerability chain in N-able N-central (CVE-2026-125958, CVE-2026-86206, CVE-2026-86207). It begins by scoping to known N-central installations, then identifies suspicious POST activity to version management endpoints as a lead. If suspicious traffic is found, the hunt fans out to search for root-level execution of upgrade scripts via systemd-run and stack-counts these scripts across the fleet to isolate malicious activity from legitimate updates."
+  },
+  "nodes": [
+    {
+      "id": "hypothesis",
+      "type": "hypothesis",
+      "label": "Hypothesis",
+      "config": {
+        "tags": [],
+        "coverage": [
+          {
+            "stage": "api-access-control-bypass",
+            "steps": [
+              "http-upload-lead"
+            ],
+            "status": "covered"
+          },
+          {
+            "stage": "malicious-upgrade-package-extraction",
+            "steps": [
+              "upgrade-script-prevalence"
+            ],
+            "status": "covered"
+          },
+          {
+            "stage": "root-privilege-escalation",
+            "steps": [
+              "root-execution-patterns"
+            ],
+            "status": "covered"
+          }
+        ],
+        "rationale": "An attacker is exploiting unauthenticated API access to upload and execute unsigned upgrade packages, resulting in root code execution through systemd-run on N-central appliances.",
+        "blind_spots": [
+          {
+            "id": "http-logging-gap",
+            "risk": "If the appliance uses HTTPS and traffic is not decrypted for inspection, url_path will be unavailable, and the lead query will return zero rows even if exploitation occurred.",
+            "stage": "api-access-control-bypass",
+            "question": "whether the url_path was visible for encrypted management traffic",
+            "requires": "TLS decryption on the appliance or edge proxy"
+          },
+          {
+            "id": "endpoint-visibility-loss",
+            "risk": "If the endpoint sensor truncates long command lines, the upgrade.sh argument may be missing, leading to a false negative in the execution query.",
+            "stage": "root-privilege-escalation",
+            "question": "whether the full systemd-run command was captured",
+            "requires": "long command-line capture"
+          }
+        ],
+        "scoping_notes": "The hunt first scopes to any device running N-able N-central software. The lead query focuses on internal management endpoints that should only receive traffic from authorized administrators or vendor update servers.",
+        "beyond_detection": "A single rule might alert on systemd-run, but it would create excessive noise during legitimate maintenance. This hunt correlates the precursor web activity with the execution and uses a prevalence baseline to distinguish one-off malicious injections from vendor-wide software updates."
+      }
+    },
+    {
+      "id": "scope-n-central-appliances",
+      "type": "query",
+      "label": "Scope N-central appliances",
+      "config": {
+        "dsl": "sqlite",
+        "role": "scoping",
+        "source": "endpoint",
+        "content": "SELECT DISTINCT device_hostname FROM hb_software_inventory WHERE LOWER(package_name) LIKE '%n-central%' OR LOWER(vendor_name) LIKE '%n-able%'",
+        "surface": "hb_software_inventory",
+        "description": "Identify hosts running N-central software to narrow the hunt scope.",
+        "expected_signal": "A list of hostnames belonging to N-central appliances. Silence means no N-central software was found in the inventory."
+      },
+      "parents": [
+        {
+          "id": "hypothesis"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "scoping",
+        "label": "Scope N-central appliances",
+        "reads": [
+          "device_hostname",
+          "package_name",
+          "vendor_name"
+        ],
+        "source": "hb_software_inventory",
+        "target": "endpoint",
+        "content": "SELECT DISTINCT device_hostname FROM hb_software_inventory WHERE LOWER(package_name) LIKE '%n-central%' OR LOWER(vendor_name) LIKE '%n-able%'",
+        "silence": "not_evidence_of_absence",
+        "expected": "A list of hostnames belonging to N-central appliances. Silence means no N-central software was found in the inventory.",
+        "verified": "dry-run",
+        "verified_at": "2026-12-01"
+      }
+    },
+    {
+      "id": "http-upload-lead",
+      "type": "query",
+      "label": "Suspicious N-central API POST activity",
+      "config": {
+        "dsl": "sqlite",
+        "role": "triage",
+        "source": "web",
+        "content": "SELECT device_hostname, src_endpoint_ip, url_path, user_agent, time FROM hb_http_activity WHERE (instr(',' || '{{nsp_endpoints}}' || ',', ',' || url_path || ',') > 0) AND http_method = 'POST' AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "surface": "hb_http_activity",
+        "description": "Identify potential unauthenticated POST requests to the version management API as a cheap lead.",
+        "expected_signal": "POST requests to the version management endpoints. Silence suggests no unauthenticated upload or upgrade attempts occurred."
+      },
+      "parents": [
+        {
+          "id": "scope-n-central-appliances"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "triage",
+        "label": "Suspicious N-central API POST activity",
+        "reads": [
+          "device_hostname",
+          "src_endpoint_ip",
+          "url_path",
+          "http_method",
+          "user_agent",
+          "time"
+        ],
+        "source": "hb_http_activity",
+        "target": "web",
+        "content": "SELECT device_hostname, src_endpoint_ip, url_path, user_agent, time FROM hb_http_activity WHERE (instr(',' || '{{nsp_endpoints}}' || ',', ',' || url_path || ',') > 0) AND http_method = 'POST' AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "silence": "not_evidence_of_absence",
+        "expected": "POST requests to the version management endpoints. Silence suggests no unauthenticated upload or upgrade attempts occurred.",
+        "verified": "dry-run",
+        "verified_at": "2026-12-01"
+      }
+    },
+    {
+      "id": "lead-agent",
+      "type": "analytic",
+      "label": "Screen the lead activity",
+      "config": {
+        "cite": "required",
+        "tools": [
+          "endpoint",
+          "web"
+        ],
+        "context": [
+          "http-upload-lead"
+        ],
+        "objective": "Examine the source IPs and timing of POST requests to the NSP endpoints to identify suspicious patterns.",
+        "description": "Decide if the HTTP traffic warrants expensive process investigation.",
+        "max_iterations": 3,
+        "expected_signal": "A verdict on whether any POST activity appears unauthorized or anomalous for the appliance.",
+        "success_criteria": "A per-host verdict of suspicious | benign for the HTTP lead."
+      },
+      "parents": [
+        {
+          "id": "http-upload-lead"
+        }
+      ]
+    },
+    {
+      "id": "gate-on-lead",
+      "type": "checkpoint",
+      "label": "Proceed on suspicious lead",
+      "config": {
+        "fuzzy": true,
+        "judge": "hunter",
+        "question": "the lead-agent identifies at least one host with suspicious POST activity",
+        "condition": "the lead-agent identifies at least one host with suspicious POST activity",
+        "blind_spot": "http-logging-gap",
+        "confidence": "high",
+        "description": "Restrict the expensive queries to hosts where exploitation is plausible.",
+        "checkpoint_type": "mandatory"
+      },
+      "parents": [
+        {
+          "id": "lead-agent"
+        }
+      ]
+    },
+    {
+      "id": "root-execution-patterns",
+      "type": "query",
+      "label": "Root execution via systemd-run",
+      "config": {
+        "dsl": "sqlite",
+        "role": "detection-candidate",
+        "source": "endpoint",
+        "content": "SELECT device_hostname, process_cmd_line, user_name, time FROM hb_process_activity WHERE LOWER(process_cmd_line) LIKE '%systemd-run%' AND LOWER(process_cmd_line) LIKE '%nos-upgrade%' AND LOWER(process_cmd_line) LIKE '%upgrade.sh%' AND (LOWER(user_name) = 'root' OR integrity_level = 'System') AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "surface": "hb_process_activity",
+        "description": "Detect the final step of the exploit where the upgrade script runs as root via systemd.",
+        "expected_signal": "A bash execution of upgrade.sh via systemd-run with root privileges. This matches the reported RCE tradecraft."
+      },
+      "parents": [
+        {
+          "id": "gate-on-lead",
+          "branch": "on_supports"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "detection-candidate",
+        "label": "Root execution via systemd-run",
+        "reads": [
+          "device_hostname",
+          "process_cmd_line",
+          "user_name",
+          "integrity_level",
+          "time"
+        ],
+        "source": "hb_process_activity",
+        "target": "endpoint",
+        "content": "SELECT device_hostname, process_cmd_line, user_name, time FROM hb_process_activity WHERE LOWER(process_cmd_line) LIKE '%systemd-run%' AND LOWER(process_cmd_line) LIKE '%nos-upgrade%' AND LOWER(process_cmd_line) LIKE '%upgrade.sh%' AND (LOWER(user_name) = 'root' OR integrity_level = 'System') AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "silence": "not_evidence_of_absence",
+        "expected": "A bash execution of upgrade.sh via systemd-run with root privileges. This matches the reported RCE tradecraft.",
+        "verified": "dry-run",
+        "verified_at": "2026-12-01"
+      }
+    },
+    {
+      "id": "upgrade-script-prevalence",
+      "type": "query",
+      "label": "Upgrade script prevalence",
+      "config": {
+        "dsl": "sqlite",
+        "role": "baseline",
+        "source": "endpoint",
+        "content": "SELECT LOWER(process_cmd_line) AS cmd, COUNT(DISTINCT device_hostname) AS host_count, MIN(time) AS first_seen FROM hb_process_activity WHERE LOWER(process_cmd_line) LIKE '%upgrade.sh%' AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY 1 HAVING host_count <= 3 ORDER BY host_count ASC",
+        "surface": "hb_process_activity",
+        "description": "Isolate rare upgrade script executions that stand out from vendor maintenance.",
+        "expected_signal": "Rare upgrade.sh command lines. Legitimate vendor upgrades should appear fleet-wide."
+      },
+      "parents": [
+        {
+          "id": "gate-on-lead",
+          "branch": "on_supports"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "baseline",
+        "label": "Upgrade script prevalence",
+        "reads": [
+          "device_hostname",
+          "process_cmd_line",
+          "time"
+        ],
+        "source": "hb_process_activity",
+        "target": "endpoint",
+        "content": "SELECT LOWER(process_cmd_line) AS cmd, COUNT(DISTINCT device_hostname) AS host_count, MIN(time) AS first_seen FROM hb_process_activity WHERE LOWER(process_cmd_line) LIKE '%upgrade.sh%' AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY 1 HAVING host_count <= 3 ORDER BY host_count ASC",
+        "silence": "not_evidence_of_absence",
+        "baseline": {
+          "window": "{{lookback_days}}d",
+          "compare": "first_seen"
+        },
+        "expected": "Rare upgrade.sh command lines. Legitimate vendor upgrades should appear fleet-wide.",
+        "verified": "dry-run",
+        "prevalence": {
+          "by": "device_hostname",
+          "key": [
+            "cmd"
+          ],
+          "rare_below": 3
+        },
+        "verified_at": "2026-12-01"
+      }
+    },
+    {
+      "id": "triage-agent",
+      "type": "analytic",
+      "label": "Synthesize exploit evidence",
+      "config": {
+        "cite": "required",
+        "tools": [
+          "endpoint",
+          "web"
+        ],
+        "context": [
+          "lead-agent",
+          "root-execution-patterns",
+          "upgrade-script-prevalence"
+        ],
+        "objective": "Determine if the unauthenticated web POSTs led to the execution of a rare root-level upgrade script.",
+        "description": "Correlate the API lead, the root execution, and the rarity of activity to reach a verdict.",
+        "max_iterations": 6,
+        "expected_signal": "A per-host verdict of malicious | suspicious | benign, citing both web and process rows.",
+        "success_criteria": "A verdict per host with supporting evidence citations."
+      },
+      "parents": [
+        {
+          "id": "root-execution-patterns",
+          "kind": "merge"
+        },
+        {
+          "id": "upgrade-script-prevalence",
+          "kind": "merge"
+        }
+      ]
+    },
+    {
+      "id": "route-on-verdict",
+      "type": "checkpoint",
+      "label": "Route on triage verdict",
+      "config": {
+        "fuzzy": true,
+        "judge": "hunter",
+        "question": "the triage-agent verdict is malicious for at least one host",
+        "condition": "the triage-agent verdict is malicious for at least one host",
+        "blind_spot": "endpoint-visibility-loss",
+        "confidence": "high",
+        "description": "Direct the hunt to containment or manual review based on the agent's synthesis.",
+        "checkpoint_type": "mandatory"
+      },
+      "parents": [
+        {
+          "id": "triage-agent"
+        }
+      ]
+    },
+    {
+      "id": "isolate-host",
+      "type": "action",
+      "label": "Isolate compromised appliance",
+      "config": {
+        "target": "endpoint",
+        "description": "Prevent further interaction with the appliance to stop lateral movement.",
+        "instructions": "Isolate the N-central appliance from the network and revoke any active administrative sessions established during the exploit window.",
+        "action_approval": "required"
+      },
+      "parents": [
+        {
+          "id": "route-on-verdict",
+          "branch": "on_supports"
+        }
+      ]
+    },
+    {
+      "id": "analyst-review",
+      "type": "task",
+      "label": "Forensic analyst review",
+      "config": {
+        "assignee": "analyst",
+        "description": "Verify the contents of the malicious script and look for follow-on activity.",
+        "instructions": "Manually inspect the isolated appliance for the presence of n-central-upgrade/upgrade.sh. Review process logs for lateral movement attempts using the appliance's root credentials."
+      },
+      "parents": [
+        {
+          "id": "gate-on-lead",
+          "branch": "default"
+        },
+        {
+          "id": "gate-on-lead",
+          "branch": "on_unavailable"
+        },
+        {
+          "id": "route-on-verdict",
+          "branch": "default"
+        },
+        {
+          "id": "route-on-verdict",
+          "branch": "on_unavailable"
+        },
+        {
+          "id": "isolate-host"
+        }
+      ]
+    },
+    {
+      "id": "close-out",
+      "type": "task",
+      "label": "Close out hunt",
+      "config": {
+        "assignee": "analyst",
+        "description": "Document findings and tune sensors if legitimate maintenance triggered the lead.",
+        "instructions": "Record the legitimate source of any identified upgrade activity. If false positives occurred, document the vendor's update pattern to tune future runs of this hunt."
+      },
+      "parents": [
+        {
+          "id": "gate-on-lead",
+          "branch": "on_refutes"
+        },
+        {
+          "id": "route-on-verdict",
+          "branch": "on_refutes"
+        }
+      ]
+    }
+  ]
+}
