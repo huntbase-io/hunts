@@ -1,0 +1,597 @@
+{
+  "hunt": {
+    "meta": {
+      "tlp": "clear",
+      "hunt": {
+        "handoff": "promote-to-detection",
+        "trigger": "intel-report",
+        "methodology": "model-assisted",
+        "applicability": "campaign-specific",
+        "justification": "Rogue device registration via device-code phishing provides persistent access that survives standard password resets. Detecting this stealthy persistence is a high-value security outcome for M365 tenants."
+      },
+      "name": "Rogue Entra ID Device Registration and Phishing",
+      "type": "investigation",
+      "labels": [
+        "hunt",
+        "attack.t1566",
+        "attack.t1078.004",
+        "attack.t1528",
+        "attack.t1098.005",
+        "attack.t1550.001",
+        "collection",
+        "initial access",
+        "persistence",
+        "azure-ad"
+      ],
+      "related": [
+        {
+          "hunt": "m365-token-theft-aitm",
+          "reason": "Token theft via Adversary-in-the-Middle proxies is a different persistence mechanism that does not involve device registration.",
+          "relation": "out-of-scope-alternative"
+        }
+      ],
+      "targets": {
+        "hunter": {
+          "name": "Hunt agent",
+          "agent": true
+        },
+        "analyst": {
+          "name": "Tier-2 analyst",
+          "role": "analyst"
+        },
+        "azure-ad": {
+          "name": "azure_ad",
+          "category": "siem",
+          "huntbase": {
+            "product": "azure-ad"
+          }
+        },
+        "endpoint": {
+          "name": "Endpoint telemetry (hb_ surfaces)",
+          "category": "endpoint",
+          "telemetry": [
+            "endpoint"
+          ]
+        },
+        "identity": {
+          "name": "Identity / sign-in telemetry",
+          "category": "identity",
+          "telemetry": [
+            "identity"
+          ]
+        }
+      },
+      "analysis": "A static rule on 'MH-' devices can be bypassed by changing the prefix; the hunt pivots to correlate the outdated build version, the specific phished sign-in interrupt (50199), and stack-counted user agents to confirm an intrusion.",
+      "coverage": [
+        {
+          "stage": "device-code-phishing-initial-access",
+          "steps": [
+            "phishing-sign-ins"
+          ],
+          "status": "covered"
+        },
+        {
+          "stage": "rogue-device-registration",
+          "steps": [
+            "lead-query"
+          ],
+          "status": "covered"
+        },
+        {
+          "stage": "resource-access-via-prt",
+          "steps": [
+            "rare-user-agents"
+          ],
+          "status": "covered"
+        }
+      ],
+      "scenario": {
+        "stages": [
+          {
+            "name": "Device Code Phishing Sign-in",
+            "slug": "device-code-phishing-initial-access",
+            "tactic": "initial-access",
+            "techniques": [
+              "T1566",
+              "T1078.004",
+              "T1528"
+            ],
+            "observables": [
+              "AADSTS50199",
+              "Microsoft Authentication Broker",
+              "residential proxy IPs",
+              "callback proxy activity"
+            ]
+          },
+          {
+            "name": "Rogue Entra ID Device Registration",
+            "slug": "rogue-device-registration",
+            "tactic": "persistence",
+            "techniques": [
+              "T1098.005",
+              "T1078.004"
+            ],
+            "observables": [
+              "MH-",
+              "10.0.19041.928",
+              "python-requests/2.32.5",
+              "python-requests/2.34.2",
+              "ROADtools"
+            ]
+          },
+          {
+            "name": "M365 Resource Access",
+            "slug": "resource-access-via-prt",
+            "tactic": "collection",
+            "techniques": [
+              "T1550.001",
+              "T1071"
+            ],
+            "observables": [
+              "OneDrive",
+              "SharePoint",
+              "Exchange",
+              "Azure Active Directory"
+            ]
+          }
+        ],
+        "summary": "A device code phishing campaign uses Adobe-themed lures to trick users into authorizing sessions for the Microsoft Authentication Broker. Attackers use ROADtools to register rogue Entra ID-joined devices (identifiable by 'MH-' prefixes and build 10.0.19041.928), obtaining Primary Refresh Tokens that survive password resets and grant persistent access to M365 resources."
+      },
+      "severity": "high",
+      "rationale": "Start with the Entra ID device inventory. If rogue devices are identified, use their display_name as the scope_hosts parameter for the subsequent sign-in and API analysis.",
+      "guardrails": {
+        "claims": "no_unsupported",
+        "evidence": "citation_required",
+        "telemetry": "untrusted",
+        "missing_data": "not_benign"
+      },
+      "hypothesis": "An attacker has phished a victim using the device code flow to register a rogue Windows device, obtaining a Primary Refresh Token that facilitates persistent access to Microsoft 365 resources regardless of password resets.",
+      "parameters": {
+        "rogue_build": {
+          "from": {
+            "ref": "https://www.huntress.com/blog/device-code-phishing-m365-registrations",
+            "kind": "article",
+            "observed": "2026-12-03"
+          },
+          "type": "string",
+          "default": "10.0.19041.928",
+          "description": "The default Windows build version reported by the ROADtools framework."
+        },
+        "scope_hosts": {
+          "type": "list[host]",
+          "default": [],
+          "description": "Target device names from the lead query to scope subsequent analysis."
+        },
+        "attacker_ips": {
+          "from": {
+            "ref": "https://www.huntress.com/blog/device-code-phishing-m365-registrations",
+            "kind": "article",
+            "observed": "2026-12-03"
+          },
+          "type": "list[ip]",
+          "default": [
+            "181.214.147.42",
+            "92.62.251.249",
+            "37.252.11.196",
+            "146.103.38.149",
+            "193.109.193.166"
+          ],
+          "description": "Datacenter IPs used for scripted sign-ins."
+        },
+        "attacker_uas": {
+          "from": {
+            "ref": "https://www.huntress.com/blog/device-code-phishing-m365-registrations",
+            "kind": "article",
+            "observed": "2026-12-03"
+          },
+          "type": "list[string]",
+          "default": [
+            "python-requests/2.32.5",
+            "python-requests/2.34.2"
+          ],
+          "description": "User agents used by the attacker script for token redemption."
+        },
+        "lookback_days": {
+          "type": "number",
+          "default": "14",
+          "description": "Days of history to examine."
+        }
+      },
+      "provenance": {
+        "authors": [
+          {
+            "org": "huntbase.io",
+            "name": "Huntbase hunt generation"
+          }
+        ],
+        "generated": {
+          "by": "huntbase-hunt-generation",
+          "from": "https://www.huntress.com/blog/device-code-phishing-m365-registrations",
+          "gates": [
+            "dry-run",
+            "lint",
+            "critic"
+          ],
+          "model": "hb_google/gemini-3-flash-preview"
+        }
+      },
+      "references": [
+        {
+          "url": "https://www.huntress.com/blog/device-code-phishing-m365-registrations",
+          "name": "Huntress — M365 Device Code Phishing Campaign Leads to Hundreds of Rogue Entra ID Registrations"
+        }
+      ],
+      "blind_spots": [
+        {
+          "id": "missing-entra-logs",
+          "risk": "Without diagnostic settings delivering logs to the hunt platform, rogue registrations and phished sign-in codes (50199) are invisible.",
+          "stage": "rogue-device-registration",
+          "question": "whether a device registration occurred and which error codes were generated",
+          "requires": "Azure AD / Entra ID Diagnostic Settings (AuditLogs and SignInLogs)"
+        },
+        {
+          "id": "residential-proxy-noise",
+          "risk": "The hunt relies on status_code 50199 because residential proxies blend in with legitimate traffic; absence of IP intelligence makes this signal more critical.",
+          "stage": "device-code-phishing-initial-access",
+          "question": "whether a residential proxy was used for the initial phish",
+          "requires": "Advanced IP intelligence on hb_auth_signin"
+        }
+      ]
+    },
+    "name": "Rogue Entra ID Device Registration and Phishing",
+    "description": "This hunt targets an active campaign where threat actors use the ROADtools framework to register devices with a specific outdated build (10.0.19041.928) and a naming convention starting with MH-. The hunt starts by identifying these rogue devices in the Entra ID inventory, then gates expensive log analysis on their presence. If found, it examines authentication logs for phished session markers (AADSTS50199) and residential proxy IP signatures, alongside cloud API logs for unauthorized resource access and rare user agent strings."
+  },
+  "nodes": [
+    {
+      "id": "hypothesis",
+      "type": "hypothesis",
+      "label": "Hypothesis",
+      "config": {
+        "tags": [],
+        "coverage": [
+          {
+            "stage": "device-code-phishing-initial-access",
+            "steps": [
+              "phishing-sign-ins"
+            ],
+            "status": "covered"
+          },
+          {
+            "stage": "rogue-device-registration",
+            "steps": [
+              "lead-query"
+            ],
+            "status": "covered"
+          },
+          {
+            "stage": "resource-access-via-prt",
+            "steps": [
+              "rare-user-agents"
+            ],
+            "status": "covered"
+          }
+        ],
+        "rationale": "An attacker has phished a victim using the device code flow to register a rogue Windows device, obtaining a Primary Refresh Token that facilitates persistent access to Microsoft 365 resources regardless of password resets.",
+        "blind_spots": [
+          {
+            "id": "missing-entra-logs",
+            "risk": "Without diagnostic settings delivering logs to the hunt platform, rogue registrations and phished sign-in codes (50199) are invisible.",
+            "stage": "rogue-device-registration",
+            "question": "whether a device registration occurred and which error codes were generated",
+            "requires": "Azure AD / Entra ID Diagnostic Settings (AuditLogs and SignInLogs)"
+          },
+          {
+            "id": "residential-proxy-noise",
+            "risk": "The hunt relies on status_code 50199 because residential proxies blend in with legitimate traffic; absence of IP intelligence makes this signal more critical.",
+            "stage": "device-code-phishing-initial-access",
+            "question": "whether a residential proxy was used for the initial phish",
+            "requires": "Advanced IP intelligence on hb_auth_signin"
+          }
+        ],
+        "scoping_notes": "Start with the Entra ID device inventory. If rogue devices are identified, use their display_name as the scope_hosts parameter for the subsequent sign-in and API analysis.",
+        "beyond_detection": "A static rule on 'MH-' devices can be bypassed by changing the prefix; the hunt pivots to correlate the outdated build version, the specific phished sign-in interrupt (50199), and stack-counted user agents to confirm an intrusion."
+      }
+    },
+    {
+      "id": "lead-query",
+      "type": "query",
+      "label": "Identify Rogue Entra ID Device Registrations",
+      "config": {
+        "dsl": "sqlite",
+        "role": "detection-candidate",
+        "source": "azure-ad",
+        "content": "SELECT display_name, operating_system_version, device_id, id, tenant_id FROM azuread_device WHERE LOWER(display_name) LIKE 'mh-%' OR operating_system_version = '{{rogue_build}}'",
+        "product": "azure-ad",
+        "surface": "azuread_device",
+        "extension": "azure-ad",
+        "description": "Identify devices registered with the MH- naming pattern and the specific ROADtools build version.",
+        "expected_signal": "A list of devices that match the campaign's fingerprints. Most legitimate, patched devices will not report build 10.0.19041.928 in 2026."
+      },
+      "parents": [
+        {
+          "id": "hypothesis"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "detection-candidate",
+        "label": "Identify Rogue Entra ID Device Registrations",
+        "reads": [
+          "device_id",
+          "display_name",
+          "id",
+          "operating_system_version",
+          "tenant_id"
+        ],
+        "source": "azuread_device",
+        "target": "azure-ad",
+        "content": "SELECT display_name, operating_system_version, device_id, id, tenant_id FROM azuread_device WHERE LOWER(display_name) LIKE 'mh-%' OR operating_system_version = '{{rogue_build}}'",
+        "silence": "evidence_of_absence",
+        "expected": "A list of devices that match the campaign's fingerprints. Most legitimate, patched devices will not report build 10.0.19041.928 in 2026.",
+        "verified": "dry-run",
+        "verified_at": "2026-12-04",
+        "target_extension": "azure-ad"
+      }
+    },
+    {
+      "id": "gate-agent",
+      "type": "analytic",
+      "label": "Assess Rogue Device Presence",
+      "config": {
+        "cite": "required",
+        "tools": [
+          "azure-ad",
+          "endpoint",
+          "identity"
+        ],
+        "context": [
+          "lead-query"
+        ],
+        "objective": "Determine if any devices returned in the lead query match the rogue registration pattern described in the article.",
+        "description": "Decide if any devices returned in the lead query are indicative of the rogue registration campaign.",
+        "max_iterations": 3,
+        "expected_signal": "A verdict on whether rogue devices were found.",
+        "success_criteria": "A verdict of rogue_found | rogue_not_found."
+      },
+      "parents": [
+        {
+          "id": "lead-query"
+        }
+      ]
+    },
+    {
+      "id": "gate-decision",
+      "type": "checkpoint",
+      "label": "Gate Decision",
+      "config": {
+        "fuzzy": true,
+        "judge": "hunter",
+        "question": "the gate-agent verdict confirms at least one rogue device registration pattern is present",
+        "condition": "the gate-agent verdict confirms at least one rogue device registration pattern is present",
+        "blind_spot": "missing-entra-logs",
+        "confidence": "high",
+        "description": "Route to expensive queries only if rogue devices are present.",
+        "checkpoint_type": "mandatory"
+      },
+      "parents": [
+        {
+          "id": "gate-agent"
+        }
+      ]
+    },
+    {
+      "id": "phishing-sign-ins",
+      "type": "query",
+      "label": "Search for Phished Sign-ins",
+      "config": {
+        "dsl": "sqlite",
+        "role": "triage",
+        "source": "identity",
+        "content": "SELECT actor_user_name, src_endpoint_ip, user_agent, status_code, device_hostname, time FROM hb_auth_signin WHERE (status_code = '50199' OR instr(',' || '{{attacker_ips}}' || ',', ',' || src_endpoint_ip || ',') > 0 OR instr(',' || '{{attacker_uas}}' || ',', ',' || user_agent || ',') > 0) AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "surface": "hb_auth_signin",
+        "description": "Locate sign-ins involving the CMSI interrupt (50199), attacker IPs, or Python user agents, scoped to suspect devices.",
+        "expected_signal": "Sign-ins from suspicious user agents or IPs, especially those matching the AADSTS50199 interrupt code on accounts that recently registered a rogue device."
+      },
+      "parents": [
+        {
+          "id": "gate-decision",
+          "branch": "on_supports"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "triage",
+        "label": "Search for Phished Sign-ins",
+        "reads": [
+          "actor_user_name",
+          "device_hostname",
+          "src_endpoint_ip",
+          "status_code",
+          "time",
+          "user_agent"
+        ],
+        "source": "hb_auth_signin",
+        "target": "identity",
+        "content": "SELECT actor_user_name, src_endpoint_ip, user_agent, status_code, device_hostname, time FROM hb_auth_signin WHERE (status_code = '50199' OR instr(',' || '{{attacker_ips}}' || ',', ',' || src_endpoint_ip || ',') > 0 OR instr(',' || '{{attacker_uas}}' || ',', ',' || user_agent || ',') > 0) AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "silence": "not_evidence_of_absence",
+        "expected": "Sign-ins from suspicious user agents or IPs, especially those matching the AADSTS50199 interrupt code on accounts that recently registered a rogue device.",
+        "verified": "dry-run",
+        "verified_at": "2026-12-04"
+      }
+    },
+    {
+      "id": "rare-user-agents",
+      "type": "query",
+      "label": "Identify Rare M365 User Agents",
+      "config": {
+        "dsl": "sqlite",
+        "role": "baseline",
+        "source": "endpoint",
+        "content": "SELECT user_agent, COUNT(DISTINCT actor_user_name) AS user_count, COUNT(*) AS call_count, MIN(time) AS first_seen FROM hb_cloud_api_activity WHERE provider = 'm365' AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY user_agent HAVING user_count <= 2 ORDER BY user_count ASC",
+        "surface": "hb_cloud_api_activity",
+        "description": "Stack-count user agents to find outliers that may indicate scripted attacker access to resources.",
+        "expected_signal": "User agents used by very few users; automated scripts like python-requests or ROADtools will stand out from standard browser and Office agents."
+      },
+      "parents": [
+        {
+          "id": "gate-decision",
+          "branch": "on_supports"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "baseline",
+        "label": "Identify Rare M365 User Agents",
+        "reads": [
+          "actor_user_name",
+          "provider",
+          "time",
+          "user_agent"
+        ],
+        "source": "hb_cloud_api_activity",
+        "target": "endpoint",
+        "content": "SELECT user_agent, COUNT(DISTINCT actor_user_name) AS user_count, COUNT(*) AS call_count, MIN(time) AS first_seen FROM hb_cloud_api_activity WHERE provider = 'm365' AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY user_agent HAVING user_count <= 2 ORDER BY user_count ASC",
+        "silence": "not_evidence_of_absence",
+        "baseline": {
+          "window": "{{lookback_days}}d",
+          "compare": "first_seen"
+        },
+        "expected": "User agents used by very few users; automated scripts like python-requests or ROADtools will stand out from standard browser and Office agents.",
+        "verified": "dry-run",
+        "prevalence": {
+          "by": "actor_user_name",
+          "key": [
+            "user_agent"
+          ],
+          "rare_below": 3
+        },
+        "verified_at": "2026-12-04"
+      }
+    },
+    {
+      "id": "final-triage",
+      "type": "analytic",
+      "label": "Correlate Unified Evidence",
+      "config": {
+        "cite": "required",
+        "tools": [
+          "azure-ad",
+          "endpoint",
+          "identity"
+        ],
+        "context": [
+          "lead-query",
+          "gate-agent",
+          "phishing-sign-ins",
+          "rare-user-agents"
+        ],
+        "objective": "Determine if a device code phishing compromise has occurred by correlating the presence of the MH- device, phished sign-in markers, and rare user agent activity.",
+        "description": "Weigh rogue registration, phished sign-in markers, and rare activity together to confirm compromise.",
+        "max_iterations": 6,
+        "expected_signal": "A definitive per-host/per-user verdict.",
+        "success_criteria": "A verdict of malicious | suspicious | benign citing specific rows across the surfaces."
+      },
+      "parents": [
+        {
+          "id": "phishing-sign-ins",
+          "kind": "merge"
+        },
+        {
+          "id": "rare-user-agents",
+          "kind": "merge"
+        }
+      ]
+    },
+    {
+      "id": "route-final",
+      "type": "checkpoint",
+      "label": "Route Final Verdict",
+      "config": {
+        "fuzzy": true,
+        "judge": "hunter",
+        "question": "the final-triage verdict is malicious for at least one account",
+        "condition": "the final-triage verdict is malicious for at least one account",
+        "blind_spot": "missing-entra-logs",
+        "confidence": "high",
+        "description": "Direct response actions based on the final triage verdict.",
+        "checkpoint_type": "mandatory"
+      },
+      "parents": [
+        {
+          "id": "final-triage"
+        }
+      ]
+    },
+    {
+      "id": "contain-identity",
+      "type": "action",
+      "label": "Revoke Sessions and Delete Rogue Device",
+      "config": {
+        "target": "identity",
+        "description": "Remove the attacker's persistence mechanism immediately.",
+        "instructions": "Delete the rogue MH- device from Entra ID and revoke all active sessions for the affected account. A password reset alone will not invalidate the PRT on a registered device.",
+        "action_approval": "required"
+      },
+      "parents": [
+        {
+          "id": "route-final",
+          "branch": "on_supports"
+        }
+      ]
+    },
+    {
+      "id": "analyst-review",
+      "type": "task",
+      "label": "Review Access and Finalize",
+      "config": {
+        "assignee": "analyst",
+        "description": "Review the scope of data accessed by the attacker before closing.",
+        "instructions": "Review the rows cited in the final triage. Determine if SharePoint or OneDrive files were exfiltrated. Record any new attacker IPs observed for blocklisting."
+      },
+      "parents": [
+        {
+          "id": "gate-decision",
+          "branch": "default"
+        },
+        {
+          "id": "gate-decision",
+          "branch": "on_unavailable"
+        },
+        {
+          "id": "route-final",
+          "branch": "default"
+        },
+        {
+          "id": "route-final",
+          "branch": "on_unavailable"
+        },
+        {
+          "id": "contain-identity"
+        }
+      ]
+    },
+    {
+      "id": "close-out",
+      "type": "task",
+      "label": "Close and Record Findings",
+      "config": {
+        "assignee": "analyst",
+        "description": "Document the hunt outcome and any gaps encountered.",
+        "instructions": "Record whether the hunt was positive. If rogue devices were removed, verify their absence in the device directory. Schedule a re-run for next month."
+      },
+      "parents": [
+        {
+          "id": "gate-decision",
+          "branch": "on_refutes"
+        },
+        {
+          "id": "route-final",
+          "branch": "on_refutes"
+        },
+        {
+          "id": "analyst-review"
+        }
+      ]
+    }
+  ]
+}
