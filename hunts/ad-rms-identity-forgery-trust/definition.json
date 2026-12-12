@@ -1,0 +1,521 @@
+{
+  "hunt": {
+    "meta": {
+      "tlp": "clear",
+      "hunt": {
+        "handoff": "keep-as-periodic-hunt",
+        "trigger": "intel-report",
+        "methodology": "model-assisted",
+        "applicability": "campaign-specific",
+        "justification": "A stolen AD RMS SLC key allows an attacker to bypass document protection across trust boundaries. This hunt validates that no identities are being forged from a trusted forest."
+      },
+      "name": "AD RMS Identity Forgery Across Forest Trust",
+      "type": "investigation",
+      "labels": [
+        "hunt",
+        "attack.t1078",
+        "collection",
+        "credential access",
+        "lateral movement"
+      ],
+      "related": [
+        {
+          "hunt": "ad-rms-licensor-key-export",
+          "reason": "The key must be exported from the source deployment before forgery across trusts is possible.",
+          "relation": "precedes"
+        }
+      ],
+      "targets": {
+        "web": {
+          "name": "Web server / proxy logs",
+          "category": "siem",
+          "telemetry": [
+            "network"
+          ]
+        },
+        "hunter": {
+          "name": "Hunt agent",
+          "agent": true
+        },
+        "analyst": {
+          "name": "Tier-2 analyst",
+          "role": "analyst"
+        },
+        "endpoint": {
+          "name": "Endpoint telemetry (hb_ surfaces)",
+          "category": "endpoint",
+          "telemetry": [
+            "endpoint"
+          ]
+        },
+        "identity": {
+          "name": "Identity / sign-in telemetry",
+          "category": "identity",
+          "telemetry": [
+            "identity"
+          ]
+        }
+      },
+      "analysis": "A detection rule on cross-forest RMS traffic fires on every legitimate collaborator. This hunt uses correlation between the authentication layer and the application internal database to find specific mismatches that indicate forgery.",
+      "coverage": [
+        {
+          "stage": "credential-access-identity-forgery",
+          "reason": "Identity forgery using a stolen key occurs offline and is not visible on the trusting forest's telemetry.",
+          "status": "not_visible",
+          "blind_spot": "offline-forgery"
+        },
+        {
+          "stage": "lateral-movement-rms-trust-abuse",
+          "steps": [
+            "cross-forest-logons",
+            "rare-rms-source-ips"
+          ],
+          "status": "covered"
+        },
+        {
+          "stage": "collection-unauthorized-decryption",
+          "steps": [
+            "rms-database-audit",
+            "triage-forgery"
+          ],
+          "status": "covered"
+        }
+      ],
+      "scenario": {
+        "stages": [
+          {
+            "name": "Identity Forgery using Stolen SLC",
+            "slug": "credential-access-identity-forgery",
+            "tactic": "credential-access",
+            "techniques": [
+              "T1078"
+            ],
+            "observables": [
+              "nj.tpd",
+              "nj-tud.bin",
+              "SLC private key",
+              "Forged Rights Account Certificate (RAC)"
+            ]
+          },
+          {
+            "name": "Cross-Forest License Acquisition",
+            "slug": "lateral-movement-rms-trust-abuse",
+            "tactic": "lateral-movement",
+            "techniques": [
+              "T1078"
+            ],
+            "observables": [
+              "vesuvio.newjersey.sopranos.local",
+              "avernasocial.newyork.sopranos.local",
+              "SharpRMS",
+              "IsImported flag",
+              "ServiceRequestAndCertificate junction table",
+              "dbo.ServiceRequestView",
+              "XrmlObject.ID",
+              "xrmlobject.id",
+              "NEWJERSEY\\paulie.gualtieri",
+              "tony.soprano",
+              "johnny.sack",
+              "/admin web surface"
+            ]
+          },
+          {
+            "name": "Unauthorized Document Decryption",
+            "slug": "collection-unauthorized-decryption",
+            "tactic": "collection",
+            "techniques": [
+              "T1078"
+            ],
+            "observables": [
+              "Principal email in XrmlObject.Name",
+              "Principal SID in XrmlObject.ID",
+              "IssuedPrincipalObjectId",
+              "Group-Identity-Credential records"
+            ]
+          }
+        ],
+        "summary": "An attacker with a stolen AD RMS Server Licensor Certificate (SLC) private key forges Rights Account Certificates (RAC) to impersonate users across a forest trust. By presenting these forged identities to a trusting AD RMS deployment, the attacker obtains use licenses to decrypt and read protected documents belonging to the trusting environment."
+      },
+      "severity": "high",
+      "rationale": "The hunt focuses on AD RMS servers. Use the first query to identify which servers are receiving cross-forest authentication, then focus on their HTTP and SQL logs.",
+      "guardrails": {
+        "claims": "no_unsupported",
+        "evidence": "citation_required",
+        "telemetry": "untrusted",
+        "missing_data": "not_benign"
+      },
+      "hypothesis": "An adversary is abusing a forest trust in AD RMS by presenting a forged Rights Account Certificate (RAC) signed by a stolen Server Licensor Certificate (SLC) private key, allowing them to impersonate users and decrypt protected documents in the trusting environment.",
+      "parameters": {
+        "rms_paths": {
+          "from": {
+            "ref": "AD RMS default _wmcs virtual directory",
+            "kind": "manual",
+            "observed": "2026-12-02"
+          },
+          "type": "list[path]",
+          "default": [
+            "/_wmcs/licensing/license.asmx",
+            "/_wmcs/certification/certification.asmx"
+          ],
+          "description": "Standard AD RMS web service endpoints."
+        },
+        "scope_hosts": {
+          "from": {
+            "ref": "analyst-defined",
+            "kind": "manual",
+            "observed": "2024-03-20"
+          },
+          "type": "list[host]",
+          "default": [],
+          "description": "Filter for specific RMS servers found during scoping; leave empty for all."
+        },
+        "lookback_days": {
+          "from": {
+            "ref": "default",
+            "kind": "manual",
+            "observed": "2024-03-20"
+          },
+          "type": "number",
+          "default": "14",
+          "description": "Days of history to examine."
+        },
+        "trusted_domains": {
+          "from": {
+            "ref": "analyst-defined",
+            "kind": "manual",
+            "observed": "2026-12-02"
+          },
+          "type": "list[string]",
+          "default": [],
+          "description": "Domains trusted via AD RMS TUD entries; provided as a comma-separated list of lower-case FQDNs."
+        }
+      },
+      "provenance": {
+        "authors": [
+          {
+            "org": "huntbase.io",
+            "name": "Huntbase hunt generation"
+          }
+        ],
+        "generated": {
+          "by": "huntbase-hunt-generation",
+          "from": "https://www.huntress.com/blog/ad-rms-the-forgery-crosses-the-trust",
+          "gates": [
+            "dry-run",
+            "lint"
+          ],
+          "model": "hb_google/gemini-3-flash-preview"
+        }
+      },
+      "references": [
+        {
+          "url": "https://www.huntress.com/blog/ad-rms-the-forgery-crosses-the-trust",
+          "name": "Huntress \u2014 AD RMS Part 3: The Forgery Crosses the Trust"
+        }
+      ],
+      "blind_spots": [
+        {
+          "id": "no-sql-audit",
+          "risk": "Without SQL auditing of the ServiceRequestView and XrmlObject tables, the hunt can only see the session, not the identity being forged.",
+          "stage": "collection-unauthorized-decryption",
+          "question": "Which identity was forged within the RAC?",
+          "requires": "hb_datastore_activity with SQL Server auditing for RMS tables"
+        },
+        {
+          "id": "offline-forgery",
+          "risk": "The act of signing a forged RAC happens offline using a stolen SLC key; we only see the presentation of that certificate to the licensing service.",
+          "stage": "credential-access-identity-forgery",
+          "question": "When was the certificate forged?",
+          "requires": "endpoint telemetry on the attacker machine"
+        }
+      ]
+    },
+    "name": "AD RMS Identity Forgery Across Forest Trust",
+    "description": "This hunt identifies cross-forest AD RMS identity forgery. When an environment trusts an external AD RMS deployment via a Trusted User Domain (TUD), it honors identity certificates signed by the trusted deployment's private key. An attacker with a stolen SLC key can forge a RAC for any user. We hunt for this by finding network sign-ins from trusted forests to RMS servers, then identifying anomalies in the licensing traffic and the internal AD RMS logging database. The core indicator is a mismatch between the authenticated session account and the identity requested within the certificate."
+  },
+  "nodes": [
+    {
+      "id": "hypothesis",
+      "type": "hypothesis",
+      "label": "Hypothesis",
+      "config": {
+        "tags": [],
+        "coverage": [
+          {
+            "stage": "credential-access-identity-forgery",
+            "reason": "Identity forgery using a stolen key occurs offline and is not visible on the trusting forest's telemetry.",
+            "status": "not_visible",
+            "blind_spot": "offline-forgery"
+          },
+          {
+            "stage": "lateral-movement-rms-trust-abuse",
+            "steps": [
+              "cross-forest-logons",
+              "rare-rms-source-ips"
+            ],
+            "status": "covered"
+          },
+          {
+            "stage": "collection-unauthorized-decryption",
+            "steps": [
+              "rms-database-audit",
+              "triage-forgery"
+            ],
+            "status": "covered"
+          }
+        ],
+        "rationale": "An adversary is abusing a forest trust in AD RMS by presenting a forged Rights Account Certificate (RAC) signed by a stolen Server Licensor Certificate (SLC) private key, allowing them to impersonate users and decrypt protected documents in the trusting environment.",
+        "blind_spots": [
+          {
+            "id": "no-sql-audit",
+            "risk": "Without SQL auditing of the ServiceRequestView and XrmlObject tables, the hunt can only see the session, not the identity being forged.",
+            "stage": "collection-unauthorized-decryption",
+            "question": "Which identity was forged within the RAC?",
+            "requires": "hb_datastore_activity with SQL Server auditing for RMS tables"
+          },
+          {
+            "id": "offline-forgery",
+            "risk": "The act of signing a forged RAC happens offline using a stolen SLC key; we only see the presentation of that certificate to the licensing service.",
+            "stage": "credential-access-identity-forgery",
+            "question": "When was the certificate forged?",
+            "requires": "endpoint telemetry on the attacker machine"
+          }
+        ],
+        "scoping_notes": "The hunt focuses on AD RMS servers. Use the first query to identify which servers are receiving cross-forest authentication, then focus on their HTTP and SQL logs.",
+        "beyond_detection": "A detection rule on cross-forest RMS traffic fires on every legitimate collaborator. This hunt uses correlation between the authentication layer and the application internal database to find specific mismatches that indicate forgery."
+      }
+    },
+    {
+      "id": "cross-forest-logons",
+      "type": "query",
+      "label": "Cross-forest logons to potential RMS servers",
+      "config": {
+        "dsl": "sqlite",
+        "role": "scoping",
+        "source": "identity",
+        "content": "SELECT device_hostname, actor_user_name, actor_user_domain, src_endpoint_ip, logon_type, COUNT(*) as logon_count FROM hb_auth_signin WHERE (logon_type = 'Network' OR logon_type = 'Remote Interactive') AND instr(',' || '{{trusted_domains}}' || ',', ',' || LOWER(actor_user_domain) || ',') > 0 AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY device_hostname, actor_user_name, actor_user_domain, src_endpoint_ip",
+        "surface": "hb_auth_signin",
+        "description": "Find network authentication events targeting potential RMS servers where the user belongs to a trusted external forest.",
+        "expected_signal": "A list of hostnames acting as targets for cross-forest logons. These represent potential RMS servers and source IPs of suspected activity."
+      },
+      "parents": [
+        {
+          "id": "hypothesis"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "scoping",
+        "label": "Cross-forest logons to potential RMS servers",
+        "reads": [
+          "device_hostname",
+          "actor_user_name",
+          "actor_user_domain",
+          "src_endpoint_ip",
+          "logon_type",
+          "time"
+        ],
+        "source": "hb_auth_signin",
+        "target": "identity",
+        "content": "SELECT device_hostname, actor_user_name, actor_user_domain, src_endpoint_ip, logon_type, COUNT(*) as logon_count FROM hb_auth_signin WHERE (logon_type = 'Network' OR logon_type = 'Remote Interactive') AND instr(',' || '{{trusted_domains}}' || ',', ',' || LOWER(actor_user_domain) || ',') > 0 AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY device_hostname, actor_user_name, actor_user_domain, src_endpoint_ip",
+        "silence": "not_evidence_of_absence",
+        "expected": "A list of hostnames acting as targets for cross-forest logons. These represent potential RMS servers and source IPs of suspected activity.",
+        "verified": "dry-run",
+        "verified_at": "2026-12-03"
+      }
+    },
+    {
+      "id": "rare-rms-source-ips",
+      "type": "query",
+      "label": "Rare source IPs hitting RMS endpoints",
+      "config": {
+        "dsl": "sqlite",
+        "role": "baseline",
+        "source": "web",
+        "content": "SELECT src_endpoint_ip, device_hostname, COUNT(*) as request_count, MIN(time) as first_seen FROM hb_http_activity WHERE instr(',' || '{{rms_paths}}' || ',', ',' || LOWER(url_path) || ',') > 0 AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY src_endpoint_ip, device_hostname HAVING request_count <= 50",
+        "surface": "hb_http_activity",
+        "description": "Stack-count source IPs hitting the AD RMS licensing paths to find anomalies relative to normal collaboration.",
+        "expected_signal": "A source IP seen making a small number of requests to licensing endpoints, suggesting targeted forgeries rather than legitimate bulk access."
+      },
+      "parents": [
+        {
+          "id": "cross-forest-logons"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "baseline",
+        "label": "Rare source IPs hitting RMS endpoints",
+        "reads": [
+          "src_endpoint_ip",
+          "device_hostname",
+          "url_path",
+          "time"
+        ],
+        "source": "hb_http_activity",
+        "target": "web",
+        "content": "SELECT src_endpoint_ip, device_hostname, COUNT(*) as request_count, MIN(time) as first_seen FROM hb_http_activity WHERE instr(',' || '{{rms_paths}}' || ',', ',' || LOWER(url_path) || ',') > 0 AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY src_endpoint_ip, device_hostname HAVING request_count <= 50",
+        "silence": "not_evidence_of_absence",
+        "baseline": {
+          "window": "{{lookback_days}}d",
+          "compare": "first_seen"
+        },
+        "expected": "A source IP seen making a small number of requests to licensing endpoints, suggesting targeted forgeries rather than legitimate bulk access.",
+        "verified": "dry-run",
+        "prevalence": {
+          "by": "device_hostname",
+          "key": [
+            "src_endpoint_ip"
+          ],
+          "rare_below": 3
+        },
+        "verified_at": "2026-12-03"
+      }
+    },
+    {
+      "id": "rms-database-audit",
+      "type": "query",
+      "label": "RMS database audit activity",
+      "config": {
+        "dsl": "sqlite",
+        "role": "triage",
+        "source": "endpoint",
+        "content": "SELECT time, device_hostname, message FROM hb_datastore_activity WHERE (LOWER(message) LIKE '%servicerequestview%' OR LOWER(message) LIKE '%xrmlobject%' OR LOWER(message) LIKE '%servicerequestandcertificate%') AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "surface": "hb_datastore_activity",
+        "description": "Identify SQL activity touching the RMS logging tables that store issued identity and license information on targeted servers.",
+        "expected_signal": "Audit records containing user emails or SIDs within the database logs for license issuance."
+      },
+      "parents": [
+        {
+          "id": "cross-forest-logons"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "triage",
+        "label": "RMS database audit activity",
+        "reads": [
+          "time",
+          "device_hostname",
+          "message"
+        ],
+        "source": "hb_datastore_activity",
+        "target": "endpoint",
+        "content": "SELECT time, device_hostname, message FROM hb_datastore_activity WHERE (LOWER(message) LIKE '%servicerequestview%' OR LOWER(message) LIKE '%xrmlobject%' OR LOWER(message) LIKE '%servicerequestandcertificate%') AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "silence": "not_evidence_of_absence",
+        "expected": "Audit records containing user emails or SIDs within the database logs for license issuance.",
+        "verified": "dry-run",
+        "verified_at": "2026-12-03"
+      }
+    },
+    {
+      "id": "triage-forgery",
+      "type": "analytic",
+      "label": "Triage RMS identity forgery",
+      "config": {
+        "cite": "required",
+        "tools": [
+          "endpoint",
+          "identity",
+          "web"
+        ],
+        "context": [
+          "cross-forest-logons",
+          "rare-rms-source-ips",
+          "rms-database-audit"
+        ],
+        "objective": "Determine if there is a mismatch between the Windows account that performed the authentication (actor_user_name from cross-forest-logons) and the identity (email or SID) appearing in the RMS certificate request records extracted from rms-database-audit. Prioritize IPs from rare-rms-source-ips that have low request counts.",
+        "description": "Correlate authenticated sessions with database records to find identity mismatches.",
+        "max_iterations": 6,
+        "expected_signal": "A per-host verdict identifying forged identities based on caller-identity mismatch.",
+        "success_criteria": "Identification of a session where the authenticated user (e.g. paulie.gualtieri) requests a license for a different identity (e.g. johnny.sack) recorded in the database rows."
+      },
+      "parents": [
+        {
+          "id": "rare-rms-source-ips",
+          "kind": "merge"
+        },
+        {
+          "id": "rms-database-audit",
+          "kind": "merge"
+        }
+      ]
+    },
+    {
+      "id": "route-on-verdict",
+      "type": "checkpoint",
+      "label": "Route on verdict",
+      "config": {
+        "fuzzy": true,
+        "judge": "hunter",
+        "question": "the triage-forgery verdict identifies a confirmed mismatch between an authenticated cross-forest session and the identity requested in the RMS database records",
+        "condition": "the triage-forgery verdict identifies a confirmed mismatch between an authenticated cross-forest session and the identity requested in the RMS database records",
+        "blind_spot": "no-sql-audit",
+        "confidence": "high",
+        "description": "Direct the hunt to containment or further review.",
+        "checkpoint_type": "mandatory"
+      },
+      "parents": [
+        {
+          "id": "triage-forgery"
+        }
+      ]
+    },
+    {
+      "id": "isolate-beachhead",
+      "type": "action",
+      "label": "Isolate beachhead host",
+      "config": {
+        "target": "endpoint",
+        "description": "Prevent further forged license requests from the compromised host.",
+        "instructions": "Isolate the source endpoint IP found in the triage results and disable the associated authenticating user account in the trusted forest.",
+        "action_approval": "required"
+      },
+      "parents": [
+        {
+          "id": "route-on-verdict",
+          "branch": "on_supports"
+        }
+      ]
+    },
+    {
+      "id": "analyst-review",
+      "type": "task",
+      "label": "Analyst review and trust audit",
+      "config": {
+        "assignee": "analyst",
+        "description": "Review the impact of the forgery and audit the RMS trust policy.",
+        "instructions": "Review the cited rows. Audit the AD RMS console on the target server for Trusted User Domains. If the trusted deployment's SLC private key is compromised, the trust must be revoked and documents re-protected under a new key."
+      },
+      "parents": [
+        {
+          "id": "route-on-verdict",
+          "branch": "default"
+        },
+        {
+          "id": "route-on-verdict",
+          "branch": "on_unavailable"
+        },
+        {
+          "id": "isolate-beachhead"
+        }
+      ]
+    },
+    {
+      "id": "close-out",
+      "type": "task",
+      "label": "Close out",
+      "config": {
+        "assignee": "analyst",
+        "description": "Document the findings and close the hunt.",
+        "instructions": "Document whether identity forgery was identified. If no rows were found, confirm the visibility into SQL Server auditing for the RMS database."
+      },
+      "parents": [
+        {
+          "id": "route-on-verdict",
+          "branch": "on_refutes"
+        }
+      ]
+    }
+  ]
+}

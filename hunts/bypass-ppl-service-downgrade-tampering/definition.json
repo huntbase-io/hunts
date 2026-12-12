@@ -1,0 +1,491 @@
+{
+  "hunt": {
+    "meta": {
+      "tlp": "clear",
+      "hunt": {
+        "handoff": "keep-as-periodic-hunt",
+        "trigger": "intel-report",
+        "methodology": "model-assisted",
+        "applicability": "campaign-specific",
+        "justification": "Protected Process Light (PPL) is a critical security boundary for identity storage and security agents; verifying its integrity across the fleet is a high-value assurance activity."
+      },
+      "name": "Bypassing Protected Process Light via Service Downgrade and Tampering",
+      "type": "investigation",
+      "labels": [
+        "hunt",
+        "attack.t1003.001",
+        "attack.t1068",
+        "attack.t1543.003",
+        "attack.t1562.001",
+        "attack.t1564",
+        "credential access",
+        "defense evasion",
+        "execution",
+        "persistence"
+      ],
+      "related": [
+        {
+          "hunt": "byovd-kernel-tampering",
+          "reason": "While this hunt focuses on DLL-based service downgrades, kernel-level bypasses (BYOVD) are a related method to bypass PPL.",
+          "relation": "sibling"
+        }
+      ],
+      "targets": {
+        "hunter": {
+          "name": "Hunt agent",
+          "agent": true
+        },
+        "analyst": {
+          "name": "Tier-2 analyst",
+          "role": "analyst"
+        },
+        "endpoint": {
+          "name": "Endpoint telemetry (hb_ surfaces)",
+          "category": "endpoint",
+          "telemetry": [
+            "endpoint"
+          ]
+        }
+      },
+      "analysis": "This is a hunt because it correlates rare service registry changes with behavioral process interactions. A single detection rule would likely false positive on legitimate administrative service changes or miss the multi-stage nature of a BYOVSDLL exploit.",
+      "coverage": [
+        {
+          "stage": "defense-evasion-service-artifact-deployment",
+          "steps": [
+            "prevalence-service-tampering"
+          ],
+          "status": "covered"
+        },
+        {
+          "stage": "persistence-registry-tampering-for-ppl",
+          "steps": [
+            "prevalence-service-tampering"
+          ],
+          "status": "covered"
+        },
+        {
+          "stage": "execution-vulnerable-service-invocation",
+          "steps": [
+            "behavioural-svchost-security-access"
+          ],
+          "status": "covered"
+        },
+        {
+          "stage": "credential-access-lsass-tampering",
+          "steps": [
+            "behavioural-svchost-security-access"
+          ],
+          "status": "covered"
+        },
+        {
+          "stage": "defense-evasion-edr-silencing",
+          "steps": [
+            "behavioural-svchost-security-access"
+          ],
+          "status": "covered"
+        }
+      ],
+      "scenario": {
+        "stages": [
+          {
+            "name": "Deployment of Vulnerable Service Artifacts",
+            "slug": "defense-evasion-service-artifact-deployment",
+            "tactic": "defense-evasion",
+            "techniques": [
+              "T1564"
+            ],
+            "observables": [
+              "tapisrv.dll",
+              "Creation of valid catalog files from older Windows versions to validate unsigned DLLs"
+            ]
+          },
+          {
+            "name": "Service Registry Tampering for PPL Elevation",
+            "slug": "persistence-registry-tampering-for-ppl",
+            "tactic": "persistence",
+            "techniques": [
+              "T1543.003"
+            ],
+            "observables": [
+              "HKLM\\System\\CurrentControlSet\\Services\\*\\Parameters\\ServiceDll",
+              "LaunchProtected set to 2",
+              "ObjectName set to LocalSystem",
+              "RequiredPrivileges set to SeDebugPrivilege"
+            ]
+          },
+          {
+            "name": "Execution of Vulnerable PPL Service",
+            "slug": "execution-vulnerable-service-invocation",
+            "tactic": "execution",
+            "techniques": [
+              "T1068"
+            ],
+            "observables": [
+              "svchost.exe launching as PPL",
+              "Loading of tapisrv.dll (CVE-2024-26230)"
+            ]
+          },
+          {
+            "name": "LSASS Memory Dumping from PPL Context",
+            "slug": "credential-access-lsass-tampering",
+            "tactic": "credential-access",
+            "techniques": [
+              "T1003.001"
+            ],
+            "observables": [
+              "svchost.exe requesting process handles for lsass.exe",
+              "Creation of .dmp files",
+              "Custom service entry point routines for memory dumping"
+            ]
+          },
+          {
+            "name": "EDR Agent Tampering",
+            "slug": "defense-evasion-edr-silencing",
+            "tactic": "defense-evasion",
+            "techniques": [
+              "T1562.001"
+            ],
+            "observables": [
+              "Accessing or terminating EDR processes from a PPL svchost.exe"
+            ]
+          }
+        ],
+        "summary": "An attacker with administrative privileges bypasses Windows Protected Process Light (PPL) by downgrading a system service to a vulnerable version and modifying its registry configuration to launch as PPL. This allows the attacker to exploit the vulnerable service to execute code within a protected environment, enabling them to dump LSASS memory or tamper with EDR agents that are otherwise shielded from administrative access."
+      },
+      "severity": "high",
+      "rationale": "Focus on hosts where LSA Protection (RunAsPPL) or a PPL-protected EDR agent is the main control against credential theft and tampering. Vulnerability scan status does not narrow the scope, since the technique works on fully patched hosts, with the attacker bringing the old, vulnerable DLL and its catalog file.",
+      "guardrails": {
+        "claims": "no_unsupported",
+        "evidence": "citation_required",
+        "telemetry": "untrusted",
+        "missing_data": "not_benign"
+      },
+      "hypothesis": "An adversary with local administrative access is bypassing Protected Process Light (PPL) by downgrading a system service to a vulnerable version and modifying registry keys to execute code in a PPL context, subsequently targeting LSASS or EDR agents.",
+      "parameters": {
+        "scope_hosts": {
+          "from": {
+            "ref": "analyst-defined",
+            "kind": "manual",
+            "observed": "2024-12-01"
+          },
+          "type": "list[host]",
+          "default": [],
+          "description": "Optional list of hostnames to narrow the search."
+        },
+        "edr_processes": {
+          "from": {
+            "ref": "analyst-defined",
+            "kind": "manual",
+            "observed": "2024-12-01"
+          },
+          "type": "list[string]",
+          "default": [
+            "msmpeng.exe",
+            "mssense.exe",
+            "cyserver.exe",
+            "sentinelagent.exe",
+            "csfalconservice.exe"
+          ],
+          "description": "List of EDR agent executable names to monitor for unauthorized access."
+        },
+        "lookback_days": {
+          "from": {
+            "ref": "standard-retention",
+            "kind": "manual",
+            "observed": "2024-12-01"
+          },
+          "type": "number",
+          "default": "14",
+          "description": "Days of history to examine."
+        }
+      },
+      "provenance": {
+        "authors": [
+          {
+            "org": "huntbase.io",
+            "name": "Huntbase hunt generation"
+          }
+        ],
+        "generated": {
+          "by": "huntbase-hunt-generation",
+          "from": "https://unit42.paloaltonetworks.com/bypassing-windows-ppl-pplhost/",
+          "gates": [
+            "dry-run",
+            "lint"
+          ],
+          "model": "hb_google/gemini-3-flash-preview"
+        }
+      },
+      "references": [
+        {
+          "url": "https://unit42.paloaltonetworks.com/bypassing-windows-ppl-pplhost/",
+          "name": "Unit 42 \u2014 Pushing the Boundaries of PPL: EDR Tampering via PPLhost"
+        }
+      ],
+      "blind_spots": [
+        {
+          "id": "no-registry-auditing",
+          "risk": "Adversaries can modify service keys to enable PPL without being detected by historical telemetry if auditing is off.",
+          "owner": "Endpoint Security Team",
+          "stage": "persistence-registry-tampering-for-ppl",
+          "question": "whether service configuration changes were made",
+          "requires": "hb_registry_activity with HKLM auditing enabled",
+          "remediation": "Deploy a GPO to enable Success/Failure auditing for the HKLM\\SYSTEM\\CurrentControlSet\\Services hive."
+        },
+        {
+          "id": "handle-request-masking",
+          "risk": "Adversaries may use direct syscalls that bypass the standard WinAPI monitored by some EDRs.",
+          "owner": "EDR Engineering Team",
+          "stage": "credential-access-lsass-tampering",
+          "question": "whether a process successfully accessed LSASS memory using obfuscated techniques",
+          "requires": "hb_process_activity with high-fidelity handle monitoring",
+          "remediation": "Enable LSA Protection (RunAsPPL) globally to force unauthorized requests to fail regardless of the bypass attempt."
+        }
+      ]
+    },
+    "name": "Bypassing Protected Process Light via Service Downgrade and Tampering",
+    "description": "This hunt identifies exposure to the PPLhost bypass technique. The scenario involves Bring Your Own Vulnerable Service DLL (BYOVSDLL) where an attacker downgrades a service (like Telephony) to an older, vulnerable version (CVE-2024-26230), then uses the Service Control Manager to launch it as a Protected Process Light (PPL). Once elevated, the attacker can access the memory of LSASS or silence EDR agents. The hunt baselines rare service-path modifications, and detects svchost.exe processes attempting to access security-critical process memory."
+  },
+  "nodes": [
+    {
+      "id": "hypothesis",
+      "type": "hypothesis",
+      "label": "Hypothesis",
+      "config": {
+        "tags": [],
+        "coverage": [
+          {
+            "stage": "defense-evasion-service-artifact-deployment",
+            "steps": [
+              "prevalence-service-tampering"
+            ],
+            "status": "covered"
+          },
+          {
+            "stage": "persistence-registry-tampering-for-ppl",
+            "steps": [
+              "prevalence-service-tampering"
+            ],
+            "status": "covered"
+          },
+          {
+            "stage": "execution-vulnerable-service-invocation",
+            "steps": [
+              "behavioural-svchost-security-access"
+            ],
+            "status": "covered"
+          },
+          {
+            "stage": "credential-access-lsass-tampering",
+            "steps": [
+              "behavioural-svchost-security-access"
+            ],
+            "status": "covered"
+          },
+          {
+            "stage": "defense-evasion-edr-silencing",
+            "steps": [
+              "behavioural-svchost-security-access"
+            ],
+            "status": "covered"
+          }
+        ],
+        "rationale": "An adversary with local administrative access is bypassing Protected Process Light (PPL) by downgrading a system service to a vulnerable version and modifying registry keys to execute code in a PPL context, subsequently targeting LSASS or EDR agents.",
+        "blind_spots": [
+          {
+            "id": "no-registry-auditing",
+            "risk": "Adversaries can modify service keys to enable PPL without being detected by historical telemetry if auditing is off.",
+            "owner": "Endpoint Security Team",
+            "stage": "persistence-registry-tampering-for-ppl",
+            "question": "whether service configuration changes were made",
+            "requires": "hb_registry_activity with HKLM auditing enabled",
+            "remediation": "Deploy a GPO to enable Success/Failure auditing for the HKLM\\SYSTEM\\CurrentControlSet\\Services hive."
+          },
+          {
+            "id": "handle-request-masking",
+            "risk": "Adversaries may use direct syscalls that bypass the standard WinAPI monitored by some EDRs.",
+            "owner": "EDR Engineering Team",
+            "stage": "credential-access-lsass-tampering",
+            "question": "whether a process successfully accessed LSASS memory using obfuscated techniques",
+            "requires": "hb_process_activity with high-fidelity handle monitoring",
+            "remediation": "Enable LSA Protection (RunAsPPL) globally to force unauthorized requests to fail regardless of the bypass attempt."
+          }
+        ],
+        "scoping_notes": "Focus on hosts where LSA Protection (RunAsPPL) or a PPL-protected EDR agent is the main control against credential theft and tampering. Vulnerability scan status does not narrow the scope, since the technique works on fully patched hosts, with the attacker bringing the old, vulnerable DLL and its catalog file.",
+        "beyond_detection": "This is a hunt because it correlates rare service registry changes with behavioral process interactions. A single detection rule would likely false positive on legitimate administrative service changes or miss the multi-stage nature of a BYOVSDLL exploit."
+      }
+    },
+    {
+      "id": "prevalence-service-tampering",
+      "type": "query",
+      "label": "Prevalence of non-standard service DLLs and PPL settings",
+      "config": {
+        "dsl": "sqlite",
+        "role": "baseline",
+        "source": "endpoint",
+        "content": "SELECT reg_target, reg_value_data, COUNT(DISTINCT device_hostname) AS host_count, MIN(time) AS first_seen FROM hb_registry_activity WHERE ( (LOWER(reg_target) LIKE '%\\\\services\\\\%\\\\parameters\\\\servicedll' AND LOWER(reg_value_data) NOT LIKE 'c:\\\\windows\\\\system32\\\\%') OR (LOWER(reg_target) LIKE '%\\\\services\\\\%\\\\launchprotected' AND reg_value_data = '2') ) AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY reg_target, reg_value_data HAVING host_count <= 5 ORDER BY host_count ASC",
+        "surface": "hb_registry_activity",
+        "description": "Find services modified to load binaries from non-standard paths or forced into a PPL context.",
+        "expected_signal": "Rare registry modifications for service DLL paths or protection levels. Legitimate fleet management tools might appear, but one-off changes are suspicious."
+      },
+      "parents": [
+        {
+          "id": "hypothesis"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "baseline",
+        "label": "Prevalence of non-standard service DLLs and PPL settings",
+        "reads": [
+          "device_hostname",
+          "reg_target",
+          "reg_value_data",
+          "time"
+        ],
+        "source": "hb_registry_activity",
+        "target": "endpoint",
+        "content": "SELECT reg_target, reg_value_data, COUNT(DISTINCT device_hostname) AS host_count, MIN(time) AS first_seen FROM hb_registry_activity WHERE ( (LOWER(reg_target) LIKE '%\\\\services\\\\%\\\\parameters\\\\servicedll' AND LOWER(reg_value_data) NOT LIKE 'c:\\\\windows\\\\system32\\\\%') OR (LOWER(reg_target) LIKE '%\\\\services\\\\%\\\\launchprotected' AND reg_value_data = '2') ) AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days') GROUP BY reg_target, reg_value_data HAVING host_count <= 5 ORDER BY host_count ASC",
+        "silence": "not_evidence_of_absence",
+        "baseline": {
+          "window": "{{lookback_days}}d",
+          "compare": "first_seen"
+        },
+        "expected": "Rare registry modifications for service DLL paths or protection levels. Legitimate fleet management tools might appear, but one-off changes are suspicious.",
+        "verified": "dry-run",
+        "prevalence": {
+          "by": "device_hostname",
+          "key": [
+            "reg_target",
+            "reg_value_data"
+          ],
+          "rare_below": 5
+        },
+        "verified_at": "2026-12-02"
+      }
+    },
+    {
+      "id": "behavioural-svchost-security-access",
+      "type": "query",
+      "label": "svchost.exe accessing LSASS or EDR memory",
+      "config": {
+        "dsl": "sqlite",
+        "role": "detection-candidate",
+        "source": "endpoint",
+        "content": "SELECT device_hostname, actor_process_name, process_name, granted_access, time FROM hb_process_activity WHERE activity_id = 3 AND LOWER(actor_process_name) LIKE '%\\\\svchost.exe' AND (LOWER(process_name) LIKE '%\\\\lsass.exe' OR instr(',' || '{{edr_processes}}' || ',', ',' || LOWER(process_name) || ',') > 0) AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "surface": "hb_process_activity",
+        "description": "Detect svchost.exe processes requesting handles to LSASS or EDR agents, the ultimate goal of the PPLhost bypass.",
+        "expected_signal": "Instances of svchost.exe opening handles to protected processes. This behavior is rare for system services and indicates a potential PPL context exploitation."
+      },
+      "parents": [
+        {
+          "id": "prevalence-service-tampering"
+        }
+      ],
+      "primitive_config": {
+        "dsl": "sqlite",
+        "role": "detection-candidate",
+        "label": "svchost.exe accessing LSASS or EDR memory",
+        "reads": [
+          "device_hostname",
+          "actor_process_name",
+          "process_name",
+          "granted_access",
+          "time"
+        ],
+        "source": "hb_process_activity",
+        "target": "endpoint",
+        "content": "SELECT device_hostname, actor_process_name, process_name, granted_access, time FROM hb_process_activity WHERE activity_id = 3 AND LOWER(actor_process_name) LIKE '%\\\\svchost.exe' AND (LOWER(process_name) LIKE '%\\\\lsass.exe' OR instr(',' || '{{edr_processes}}' || ',', ',' || LOWER(process_name) || ',') > 0) AND ('{{scope_hosts}}' = '' OR instr(',' || '{{scope_hosts}}' || ',', ',' || device_hostname || ',') > 0) AND time >= datetime('now', '-{{lookback_days}} days')",
+        "silence": "not_evidence_of_absence",
+        "expected": "Instances of svchost.exe opening handles to protected processes. This behavior is rare for system services and indicates a potential PPL context exploitation.",
+        "verified": "dry-run",
+        "verified_at": "2026-12-02"
+      }
+    },
+    {
+      "id": "agent-triage-exposure",
+      "type": "analytic",
+      "label": "Evaluate PPLhost exposure",
+      "config": {
+        "cite": "required",
+        "tools": [
+          "endpoint"
+        ],
+        "context": [
+          "prevalence-service-tampering",
+          "behavioural-svchost-security-access"
+        ],
+        "objective": "Determine which hosts show signs of service tampering and PPL bypass, citing specific registry modifications and suspicious svchost process access.",
+        "description": "Analyze registry tampering, and process behavior to identify compromised hosts.",
+        "max_iterations": 4,
+        "expected_signal": "A per-host verdict citing specific evidence from the prior steps.",
+        "success_criteria": "A verdict of malicious | suspicious | benign per host, citing relevant rows."
+      },
+      "parents": [
+        {
+          "id": "behavioural-svchost-security-access"
+        }
+      ]
+    },
+    {
+      "id": "decision-route-results",
+      "type": "checkpoint",
+      "label": "Route results",
+      "config": {
+        "fuzzy": true,
+        "judge": "hunter",
+        "question": "the agent finds evidence of service tampering combined with suspicious process access on any host",
+        "condition": "the agent finds evidence of service tampering combined with suspicious process access on any host",
+        "blind_spot": "no-registry-auditing",
+        "confidence": "high",
+        "description": "Direct the hunt to remediation if tampering or exploitation is detected.",
+        "checkpoint_type": "mandatory"
+      },
+      "parents": [
+        {
+          "id": "agent-triage-exposure"
+        }
+      ]
+    },
+    {
+      "id": "task-remediation-review",
+      "type": "task",
+      "label": "Remediation planning",
+      "config": {
+        "assignee": "analyst",
+        "description": "Review findings and plan the restoration of secure service states.",
+        "instructions": "Review affected hosts for unauthorized registry values (ServiceDll, LaunchProtected). Restore default service configurations. Enable Credential Guard so that LSASS memory no longer holds NTLM hashes or Kerberos TGTs. Audit admin sessions on the affected systems for the relevant time window."
+      },
+      "parents": [
+        {
+          "id": "decision-route-results",
+          "branch": "on_supports"
+        },
+        {
+          "id": "decision-route-results",
+          "branch": "default"
+        },
+        {
+          "id": "decision-route-results",
+          "branch": "on_unavailable"
+        }
+      ]
+    },
+    {
+      "id": "task-close-out",
+      "type": "task",
+      "label": "Close out hunt",
+      "config": {
+        "assignee": "analyst",
+        "description": "Document the absence of PPL bypass activity.",
+        "instructions": "Confirm the absence of PPLhost activity. Note any rare but benign service configurations discovered to refine future baselines."
+      },
+      "parents": [
+        {
+          "id": "decision-route-results",
+          "branch": "on_refutes"
+        }
+      ]
+    }
+  ]
+}
